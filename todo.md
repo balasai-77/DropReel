@@ -28,3 +28,9 @@
 - [x] Create the final checkpoint and synchronize the repository to GitHub after all verification gaps are closed.
 - [x] Wire the selected connected Instagram account into the publish submission instead of relying on the first connected account.
 - [x] Add adapter-level tests showing default AI profile preferences persist with auto-suggest enabled and publishing jobs are recorded through the workflow service.
+- [x] Redesign the public and signed-in DropReel interface with a premium black-and-blue visual system and production-style hierarchy.
+- [x] Remove nonessential decorative copy and simplify the primary import, AI suggestion, and publishing surfaces.
+- [x] Verify the refined experience on desktop and mobile without changing core workflow behavior.
+- [x] Replace broad utility-class overrides with maintainable premium theme tokens and component-specific styling.
+- [x] Consolidate the signed-in creation workspace into fewer, clearer stages while preserving required controls.
+- [x] Exercise the redesigned link import, AI suggestion, and publish-preparation controls after the visual refactor.

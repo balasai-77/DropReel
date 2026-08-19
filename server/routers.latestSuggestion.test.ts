@@ -21,6 +21,7 @@ const dbMocks = vi.hoisted(() => ({
   upsertConnectedAccount: vi.fn(),
 }));
 const uploadMocks = vi.hoisted(() => ({
+  createInstagramConnectUrl: vi.fn(),
   getInstagramReadiness: vi.fn(),
   getProfileAnalytics: vi.fn(),
   isConfigured: vi.fn(() => true),
@@ -30,6 +31,8 @@ const uploadMocks = vi.hoisted(() => ({
 
 vi.mock("./db", () => dbMocks);
 vi.mock("./uploadPost", () => ({
+  DROPREEL_UPLOAD_POST_CALLBACK_URL: "https://reelflow-6reowvbq.manus.space/?provider_connected=instagram",
+  getUploadPostRedirectUrl: () => "https://reelflow-6reowvbq.manus.space/?provider_connected=instagram",
   mapProviderStatus: vi.fn(),
   providerProfileUsername: (userId: number) => `dropreel_${userId}`,
   uploadPostService: uploadMocks,
@@ -176,5 +179,18 @@ describe("workspace.providerReadiness", () => {
     expect(result.dataState).toBe("partial");
     expect(result.metrics.reach).toBeNull();
     expect(result.recommendations.some((item) => item.source === "availability")).toBe(true);
+  });
+
+  it("uses the approved stable callback rather than the transient request host for Instagram authorization", async () => {
+    uploadMocks.createInstagramConnectUrl.mockResolvedValue({ accessUrl: "https://app.upload-post.com/connect?secure", expiresIn: "48h" });
+
+    const caller = appRouter.createCaller(createContext());
+    const result = await caller.workspace.startInstagramConnection();
+
+    expect(uploadMocks.createInstagramConnectUrl).toHaveBeenCalledWith({
+      username: "dropreel_1",
+      redirectUrl: "https://reelflow-6reowvbq.manus.space/?provider_connected=instagram",
+    });
+    expect(result.callbackUrl).toBe("https://reelflow-6reowvbq.manus.space/?provider_connected=instagram");
   });
 });

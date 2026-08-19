@@ -29,7 +29,7 @@ import {
 import { importLinkSchema, validatePublicMediaLink } from "./importValidator";
 import { preparePublishingJob } from "./publishingWorkflow";
 import { recordProviderPublishingJob } from "./publishingJobPersistence";
-import { mapProviderStatus, providerProfileUsername, uploadPostService } from "./uploadPost";
+import { getUploadPostRedirectUrl, mapProviderStatus, providerProfileUsername, uploadPostService } from "./uploadPost";
 
 const profileInput = z.object({
   name: z.string().trim().min(2).max(120),
@@ -175,9 +175,9 @@ export const appRouter = router({
     }),
     createProfile: protectedProcedure.input(profileInput).mutation(({ ctx, input }) => saveAiProfile(ctx.user.id, { ...input, isDefault: false })),
     startInstagramConnection: protectedProcedure.mutation(async ({ ctx }) => {
-      const host = ctx.req.get?.("host") ?? ctx.req.headers.host;
-      const redirectUrl = host ? `${ctx.req.protocol ?? "https"}://${host}/?provider_connected=instagram` : undefined;
-      return uploadPostService.createInstagramConnectUrl({ username: providerProfileUsername(ctx.user.id), redirectUrl });
+      const callbackUrl = getUploadPostRedirectUrl();
+      const connection = await uploadPostService.createInstagramConnectUrl({ username: providerProfileUsername(ctx.user.id), redirectUrl: callbackUrl });
+      return { ...connection, callbackUrl };
     }),
     providerReadiness: protectedProcedure.query(({ ctx }) => uploadPostService.getInstagramReadiness(providerProfileUsername(ctx.user.id))),
     connectedProfileReadiness: protectedProcedure.query(async ({ ctx }) => {

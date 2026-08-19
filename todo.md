@@ -61,3 +61,8 @@
 - [x] Analyze content patterns from available post metrics and render trends, strongest posts, and improvement opportunities.
 - [x] Generate structured server-side AI analytics recommendations from available metrics and publishing history, with partial-data safeguards.
 - [x] Add regression coverage for provider trend extraction, post-pattern analysis, and structured AI analytics output.
+- [x] Replace the transient deployment redirect URI in the Upload-Post authorization flow with a stable approved callback URL.
+- [x] Document the exact provider callback URL that must be allowlisted for the DropReel production domain.
+- [x] Add redirect-construction regression coverage and verify the repaired authorization handoff.
+- [x] Make the approved Upload-Post callback URL a server-configurable production setting with a stable default.
+- [ ] Confirm the provider allowlists the production callback and complete an end-to-end authorized Instagram connection round trip.

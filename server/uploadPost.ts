@@ -1,6 +1,12 @@
 import { z } from "zod";
 
 const PROVIDER_BASE_URL = "https://api.upload-post.com/api";
+export const DROPREEL_UPLOAD_POST_CALLBACK_URL = "https://reelflow-6reowvbq.manus.space/?provider_connected=instagram";
+
+export function getUploadPostRedirectUrl() {
+  const configured = process.env.UPLOAD_POST_REDIRECT_URL?.trim();
+  return configured || DROPREEL_UPLOAD_POST_CALLBACK_URL;
+}
 
 const instagramAccountSchema = z.object({
   username: z.string().optional(),

@@ -1,6 +1,5 @@
-import { describe, expect, it } from "vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mapProviderStatus, providerProfileUsername, UploadPostError, UploadPostService } from "./uploadPost";
+import { DROPREEL_UPLOAD_POST_CALLBACK_URL, getUploadPostRedirectUrl, mapProviderStatus, providerProfileUsername, UploadPostError, UploadPostService } from "./uploadPost";
 
 describe("Upload-Post status mapping", () => {
   it("maps provider delivery states into DropReel job states", () => {
@@ -19,6 +18,15 @@ describe("Upload-Post secure connection and publishing preflight", () => {
     vi.restoreAllMocks();
   });
 
+  it("uses a configured production callback URL and falls back to DropReel’s stable domain", () => {
+    const originalRedirectUrl = process.env.UPLOAD_POST_REDIRECT_URL;
+    process.env.UPLOAD_POST_REDIRECT_URL = "https://approved.example.com/provider-return";
+    expect(getUploadPostRedirectUrl()).toBe("https://approved.example.com/provider-return");
+    process.env.UPLOAD_POST_REDIRECT_URL = "";
+    expect(getUploadPostRedirectUrl()).toBe(DROPREEL_UPLOAD_POST_CALLBACK_URL);
+    process.env.UPLOAD_POST_REDIRECT_URL = originalRedirectUrl;
+  });
+
   it("creates a provider OAuth link with a server-only API key and no Instagram credentials", async () => {
     process.env.UPLOAD_POST_API_KEY = "test-provider-key";
     const fetchMock = vi.spyOn(global, "fetch")
@@ -27,12 +35,13 @@ describe("Upload-Post secure connection and publishing preflight", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, access_url: "https://app.upload-post.com/connect?token=secure", duration: "48h" }), { status: 200 }));
 
     const service = new UploadPostService();
-    const result = await service.createInstagramConnectUrl({ username: providerProfileUsername(7) });
+    const result = await service.createInstagramConnectUrl({ username: providerProfileUsername(7), redirectUrl: DROPREEL_UPLOAD_POST_CALLBACK_URL });
 
     expect(result.accessUrl).toContain("app.upload-post.com/connect");
     expect(fetchMock.mock.calls[1]?.[1]?.headers).toMatchObject({ Authorization: "Apikey test-provider-key" });
     const jwtPayload = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
     expect(jwtPayload.platforms).toEqual(["instagram"]);
+    expect(jwtPayload.redirect_url).toBe(DROPREEL_UPLOAD_POST_CALLBACK_URL);
     expect(Object.keys(jwtPayload)).not.toContain("password");
     expect(Object.keys(jwtPayload)).not.toContain("instagram_username");
   });

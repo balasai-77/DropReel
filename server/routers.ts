@@ -154,6 +154,17 @@ export const appRouter = router({
       return uploadPostService.createInstagramConnectUrl({ username: providerProfileUsername(ctx.user.id), redirectUrl });
     }),
     providerReadiness: protectedProcedure.query(({ ctx }) => uploadPostService.getInstagramReadiness(providerProfileUsername(ctx.user.id))),
+    connectedProfileReadiness: protectedProcedure.query(async ({ ctx }) => {
+      const accounts = await listConnectedAccounts(ctx.user.id);
+      return Promise.all(accounts.map(async (account) => {
+        const readiness = await uploadPostService.getInstagramReadiness(account.providerUserId);
+        return {
+          accountId: account.id,
+          ready: readiness.ready && account.connectionStatus === "connected",
+          reason: readiness.ready ? null : readiness.reason,
+        };
+      }));
+    }),
     syncInstagramConnection: protectedProcedure.mutation(async ({ ctx }) => {
       const providerUserId = providerProfileUsername(ctx.user.id);
       const readiness = await uploadPostService.getInstagramReadiness(providerUserId);

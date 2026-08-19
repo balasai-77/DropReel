@@ -44,3 +44,12 @@
 - [x] Verify the provider profile exposes a usable connected Instagram account and return that readiness state to the workspace.
 - [x] Verify the proposed direct media URL is publicly reachable and reports a video-like content type before provider submission.
 - [x] Add API-boundary tests for not-connected sync results and provider publishing failure diagnostics.
+- [x] Display all securely connected Instagram profiles with provider readiness, handle, and connection status.
+- [x] Show publishing jobs grouped by connected profile with live delivery state and status-refresh controls.
+- [x] Add regression coverage for account-specific job status presentation and provider refresh behavior.
+- [x] Show per-profile provider readiness rather than only a global connection-readiness signal.
+- [x] Render every tracked publishing job within its connected Instagram profile group with its own refresh control.
+- [x] Add verifiable account-grouped status presentation coverage alongside provider refresh tests.
+- [x] Verify readiness for each stored connected Instagram profile independently through Upload-Post account data.
+- [x] Introduce a testable profile delivery view model covering readiness badges, all jobs, and per-job refresh eligibility.
+- [x] Add regression coverage for independent profile readiness and the complete account delivery presentation model.

@@ -131,4 +131,36 @@ describe("workspace.providerReadiness", () => {
       timezone: "UTC",
     })).rejects.toThrow("direct video URL");
   });
+
+  it("refreshes a selected account’s publishing job through the provider status procedure", async () => {
+    dbMocks.listPublishingJobs.mockResolvedValue([{ id: 12, socialAccountId: 4, providerRequestId: "request-12", status: "processing", publishUrl: null, providerResponse: null }]);
+    uploadMocks.getRequestStatus.mockResolvedValue({ status: "published", post_url: "https://instagram.com/reel/complete" });
+    dbMocks.updatePublishingJobStatus.mockResolvedValue({ id: 12, socialAccountId: 4, status: "published" });
+
+    const caller = appRouter.createCaller(createContext());
+    await caller.workspace.refreshPublishingStatus({ jobId: 12 });
+
+    expect(uploadMocks.getRequestStatus).toHaveBeenCalledWith("request-12");
+    expect(dbMocks.updatePublishingJobStatus).toHaveBeenCalledWith(expect.objectContaining({ id: 12, userId: 1 }));
+  });
+
+  it("verifies each stored connected profile independently rather than reusing one readiness result", async () => {
+    dbMocks.listConnectedAccounts.mockResolvedValue([
+      { id: 4, providerUserId: "profile_alpha", connectionStatus: "connected" },
+      { id: 5, providerUserId: "profile_beta", connectionStatus: "connected" },
+    ]);
+    uploadMocks.getInstagramReadiness
+      .mockResolvedValueOnce({ ready: true, account: { username: "alpha", displayName: "Alpha" }, reason: null })
+      .mockResolvedValueOnce({ ready: false, account: null, reason: "Instagram authorization expired." });
+
+    const caller = appRouter.createCaller(createContext());
+    const results = await caller.workspace.connectedProfileReadiness();
+
+    expect(uploadMocks.getInstagramReadiness).toHaveBeenCalledWith("profile_alpha");
+    expect(uploadMocks.getInstagramReadiness).toHaveBeenCalledWith("profile_beta");
+    expect(results).toEqual([
+      { accountId: 4, ready: true, reason: null },
+      { accountId: 5, ready: false, reason: "Instagram authorization expired." },
+    ]);
+  });
 });

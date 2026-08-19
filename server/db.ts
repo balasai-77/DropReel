@@ -1,6 +1,21 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import {
+  aiProfiles,
+  aiSuggestions,
+  connectedSocialAccounts,
+  InsertAiProfile,
+  InsertAiSuggestion,
+  InsertConnectedSocialAccount,
+  InsertMediaAsset,
+  InsertPublishingJob,
+  mediaAssets,
+  publishingJobs,
+  InsertUser,
+  users,
+} from "../drizzle/schema";
+import { DEFAULT_AI_PROFILE } from "./aiProfileDefaults";
+import { ensureDefaultAiProfile } from "./aiProfilePersistence";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +104,111 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+function ensureDb<T>(db: T | null): T {
+  if (!db) throw new Error("Database connection is unavailable.");
+  return db;
+}
+
+export async function getOrCreateDefaultAiProfile(userId: number) {
+  const db = ensureDb(await getDb());
+  return ensureDefaultAiProfile(userId, {
+    findDefault: async () => (await db.select().from(aiProfiles).where(and(eq(aiProfiles.userId, userId), eq(aiProfiles.isDefault, true))).limit(1))[0],
+    createDefault: async (values) => {
+      await db.insert(aiProfiles).values(values);
+      return (await db.select().from(aiProfiles).where(and(eq(aiProfiles.userId, userId), eq(aiProfiles.isDefault, true))).limit(1))[0]!;
+    },
+  });
+}
+
+export async function listAiProfiles(userId: number) {
+  const db = ensureDb(await getDb());
+  return db.select().from(aiProfiles).where(eq(aiProfiles.userId, userId)).orderBy(desc(aiProfiles.isDefault), desc(aiProfiles.updatedAt));
+}
+
+export async function getAiProfileForUser(id: number, userId: number) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(aiProfiles).where(and(eq(aiProfiles.id, id), eq(aiProfiles.userId, userId))).limit(1))[0];
+}
+
+export async function saveAiProfile(userId: number, input: Omit<InsertAiProfile, "id" | "userId" | "createdAt" | "updatedAt">) {
+  const db = ensureDb(await getDb());
+  await db.insert(aiProfiles).values({ ...input, userId });
+  return (await db.select().from(aiProfiles).where(eq(aiProfiles.userId, userId)).orderBy(desc(aiProfiles.id)).limit(1))[0]!;
+}
+
+export async function createMediaAsset(input: InsertMediaAsset) {
+  const db = ensureDb(await getDb());
+  await db.insert(mediaAssets).values(input);
+  return (await db.select().from(mediaAssets).where(eq(mediaAssets.assetKey, input.assetKey)).limit(1))[0]!;
+}
+
+export async function getMediaAssetForUser(id: number, userId: number) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(mediaAssets).where(and(eq(mediaAssets.id, id), eq(mediaAssets.userId, userId))).limit(1))[0];
+}
+
+export async function listMediaAssets(userId: number) {
+  const db = ensureDb(await getDb());
+  return db.select().from(mediaAssets).where(eq(mediaAssets.userId, userId)).orderBy(desc(mediaAssets.importedAt));
+}
+
+export async function updateMediaAssetStatus(id: number, userId: number, status: "validated" | "ready" | "needs_authorized_asset" | "queued" | "published" | "failed") {
+  const db = ensureDb(await getDb());
+  await db.update(mediaAssets).set({ importStatus: status }).where(and(eq(mediaAssets.id, id), eq(mediaAssets.userId, userId)));
+}
+
+export async function createAiSuggestion(input: InsertAiSuggestion) {
+  const db = ensureDb(await getDb());
+  await db.insert(aiSuggestions).values(input);
+  return (await db.select().from(aiSuggestions).where(eq(aiSuggestions.mediaAssetId, input.mediaAssetId)).orderBy(desc(aiSuggestions.id)).limit(1))[0]!;
+}
+
+export async function getLatestAiSuggestion(mediaAssetId: number, userId: number) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(aiSuggestions).where(and(eq(aiSuggestions.mediaAssetId, mediaAssetId), eq(aiSuggestions.userId, userId))).orderBy(desc(aiSuggestions.id)).limit(1))[0];
+}
+
+export async function listConnectedAccounts(userId: number) {
+  const db = ensureDb(await getDb());
+  return db.select().from(connectedSocialAccounts).where(eq(connectedSocialAccounts.userId, userId)).orderBy(desc(connectedSocialAccounts.updatedAt));
+}
+
+export async function addConnectedAccount(userId: number, input: Omit<InsertConnectedSocialAccount, "id" | "userId" | "createdAt" | "updatedAt">) {
+  const db = ensureDb(await getDb());
+  await db.insert(connectedSocialAccounts).values({ ...input, userId });
+  return (await db.select().from(connectedSocialAccounts).where(and(eq(connectedSocialAccounts.userId, userId), eq(connectedSocialAccounts.providerUserId, input.providerUserId))).limit(1))[0]!;
+}
+
+export async function getConnectedAccountForUser(id: number, userId: number) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(connectedSocialAccounts).where(and(eq(connectedSocialAccounts.id, id), eq(connectedSocialAccounts.userId, userId))).limit(1))[0];
+}
+
+export async function createPublishingJob(input: InsertPublishingJob) {
+  const db = ensureDb(await getDb());
+  await db.insert(publishingJobs).values(input);
+  return (await db.select().from(publishingJobs).where(and(eq(publishingJobs.userId, input.userId), eq(publishingJobs.providerRequestId, input.providerRequestId ?? ""))).orderBy(desc(publishingJobs.id)).limit(1))[0]!;
+}
+
+export async function listPublishingJobs(userId: number) {
+  const db = ensureDb(await getDb());
+  return db.select().from(publishingJobs).where(eq(publishingJobs.userId, userId)).orderBy(desc(publishingJobs.updatedAt));
+}
+
+export async function updatePublishingJobStatus(input: {
+  id: number;
+  userId: number;
+  status: "scheduled" | "processing" | "published" | "failed";
+  publishUrl?: string | null;
+  providerResponse: Record<string, unknown>;
+  lastError?: string | null;
+}) {
+  const db = ensureDb(await getDb());
+  await db.update(publishingJobs).set({
+    status: input.status,
+    publishUrl: input.publishUrl ?? null,
+    providerResponse: input.providerResponse,
+    lastError: input.lastError ?? null,
+  }).where(and(eq(publishingJobs.id, input.id), eq(publishingJobs.userId, input.userId)));
+  return (await db.select().from(publishingJobs).where(and(eq(publishingJobs.id, input.id), eq(publishingJobs.userId, input.userId))).limit(1))[0];
+}

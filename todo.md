@@ -1,0 +1,30 @@
+# Project TODO
+
+- [x] Create the link-first landing screen with a public Reel/video URL field, import CTA, disclosure, and no manual-upload flow.
+- [x] Define relational storage for imported media assets, source attribution, editor state, AI suggestions, AI profiles, connected Instagram accounts, and publishing jobs.
+- [x] Add server-side URL parsing and validation for supported Instagram Reel and YouTube Short/video URLs with descriptive public-access errors.
+- [x] Implement permitted metadata/import adapters that preserve attribution and do not bypass authentication, privacy controls, DRM, or platform restrictions.
+- [x] Build the imported-media editor with source details, embedded preview, technical metadata, media status, caption field, and publishing preparation panel.
+- [x] Implement a server-side AI service with validated structured responses for captions, hashtags, hooks, caption improvement, and complete content packages.
+- [x] Add protected AI-generation procedures and automatic suggestion generation after imports when the user preference is enabled.
+- [x] Create persistent user AI profiles and preferences with the default auto-suggest setting enabled.
+- [x] Add profile selection and preferences management screens with multiple named profiles per user.
+- [x] Build final preview, Instagram-account selection, publish-now, and scheduled-publish preparation flows with clear connection requirements.
+- [x] Implement provider-managed scheduled publishing and a publishing-job dashboard with a manual delivery-status refresh contract.
+- [x] Add unit tests for URL validation, structured AI outputs, preferences defaults, provider credentials, and publishing-job status workflows.
+- [x] Verify responsive UI behavior, server type safety, tests, and visual presentation.
+- [x] Save the finished implementation as a project checkpoint and synchronize it to the GitHub repository.
+- [x] Replace the external OpenAI-key dependency with the platform’s server-side built-in AI service while preserving structured, validated AI content responses.
+- [x] Implement the Meta Instagram Content Publishing adapter for connected professional accounts, including container status checks and a public-media URL handoff. — Superseded by the selected Upload-Post provider adapter.
+- [x] Present explicit connection and authorization states when Meta app credentials or an eligible Instagram professional account are not yet available. — Addressed through Upload-Post connection guidance.
+- [x] Evaluate supported third-party publishing APIs and select a provider with documented Instagram account connection, video publishing, and scheduling capabilities.
+- [x] Replace direct Meta authorization and publishing calls with a provider adapter that keeps provider credentials server-side and maps provider delivery statuses into DropReel publishing jobs.
+- [x] Configure Upload-Post as the selected provider for Instagram account connection, Reel delivery, scheduling, and delivery-status polling.
+- [x] Add a required publishing-rights confirmation and source-attribution display in place of any watermark-removal capability.
+- [x] Add a compliant embedded Instagram public preview and distinguish verified from unavailable technical metadata.
+- [x] Add connected-account selection and a clear final Instagram publishing preview before confirmation.
+- [x] Expose manual provider status refresh controls in the publishing dashboard.
+- [x] Add tests for default AI preference persistence and the publishing-job workflow.
+- [x] Create the final checkpoint and synchronize the repository to GitHub after all verification gaps are closed.
+- [x] Wire the selected connected Instagram account into the publish submission instead of relying on the first connected account.
+- [x] Add adapter-level tests showing default AI profile preferences persist with auto-suggest enabled and publishing jobs are recorded through the workflow service.

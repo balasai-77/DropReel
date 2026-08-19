@@ -1,7 +1,60 @@
 import { COOKIE_NAME } from "@shared/const";
+import { randomUUID } from "crypto";
+import { z } from "zod";
+import { openAIService } from "./aiContentService";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
-import { publicProcedure, router } from "./_core/trpc";
+import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import {
+  addConnectedAccount,
+  createAiSuggestion,
+  createMediaAsset,
+  createPublishingJob,
+  getAiProfileForUser,
+  getConnectedAccountForUser,
+  getLatestAiSuggestion,
+  getMediaAssetForUser,
+  getOrCreateDefaultAiProfile,
+  listAiProfiles,
+  listConnectedAccounts,
+  listMediaAssets,
+  listPublishingJobs,
+  saveAiProfile,
+  updateMediaAssetStatus,
+  updatePublishingJobStatus,
+} from "./db";
+import { importLinkSchema, validatePublicMediaLink } from "./importValidator";
+import { preparePublishingJob } from "./publishingWorkflow";
+import { recordProviderPublishingJob } from "./publishingJobPersistence";
+import { mapProviderStatus, uploadPostService } from "./uploadPost";
+
+const profileInput = z.object({
+  name: z.string().trim().min(2).max(120),
+  tone: z.string().trim().min(2).max(64),
+  captionLength: z.string().trim().min(2).max(32),
+  language: z.string().trim().min(2).max(64),
+  emojiUsage: z.string().trim().min(2).max(32),
+  hashtagStrategy: z.string().trim().min(2).max(64),
+  audience: z.string().trim().max(500).optional(),
+  brandVoice: z.string().trim().max(500).optional(),
+  ctaPreference: z.string().trim().min(2).max(64),
+  customInstructions: z.string().trim().max(800).optional(),
+  autoSuggest: z.boolean().default(true),
+});
+
+function preferencesFromProfile(profile: Awaited<ReturnType<typeof getOrCreateDefaultAiProfile>>) {
+  return {
+    tone: profile.tone,
+    captionLength: profile.captionLength,
+    language: profile.language,
+    emojiUsage: profile.emojiUsage,
+    hashtagStrategy: profile.hashtagStrategy,
+    audience: profile.audience,
+    brandVoice: profile.brandVoice,
+    ctaPreference: profile.ctaPreference,
+    customInstructions: profile.customInstructions,
+  };
+}
 
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -16,13 +69,141 @@ export const appRouter = router({
       } as const;
     }),
   }),
+  workspace: router({
+    overview: protectedProcedure.query(async ({ ctx }) => {
+      const profile = await getOrCreateDefaultAiProfile(ctx.user.id);
+      const [mediaAssets, aiProfiles, accounts, jobs] = await Promise.all([
+        listMediaAssets(ctx.user.id),
+        listAiProfiles(ctx.user.id),
+        listConnectedAccounts(ctx.user.id),
+        listPublishingJobs(ctx.user.id),
+      ]);
+      return { profile, mediaAssets, aiProfiles, accounts, jobs, providerConfigured: uploadPostService.isConfigured() };
+    }),
+    importFromLink: protectedProcedure.input(importLinkSchema).mutation(async ({ ctx, input }) => {
+      const validated = await validatePublicMediaLink(input.sourceUrl);
+      const fallbackProfile = await getOrCreateDefaultAiProfile(ctx.user.id);
+      const profile = input.aiProfileId ? await getAiProfileForUser(input.aiProfileId, ctx.user.id) : fallbackProfile;
+      if (!profile) throw new Error("The selected AI profile was not found.");
+      const asset = await createMediaAsset({
+        assetKey: randomUUID().replace(/-/g, "").slice(0, 24),
+        userId: ctx.user.id,
+        sourcePlatform: validated.platform,
+        sourceUrl: validated.sourceUrl,
+        sourceTitle: validated.sourceTitle,
+        sourceAuthor: validated.sourceAuthor,
+        sourceThumbnail: validated.sourceThumbnail,
+        previewUrl: validated.previewUrl,
+        sourceDescription: validated.sourceDescription,
+        durationSeconds: validated.durationSeconds,
+        width: validated.width,
+        height: validated.height,
+        aspectRatio: validated.aspectRatio,
+        importStatus: validated.importStatus,
+        userTopic: input.topic ?? null,
+      });
 
-  // TODO: add feature routers here, e.g.
-  // todo: router({
-  //   list: protectedProcedure.query(({ ctx }) =>
-  //     db.getUserTodos(ctx.user.id)
-  //   ),
-  // }),
+      if (!profile.autoSuggest) return { asset, suggestion: null, autoSuggested: false, notice: validated.publicAccessNotice };
+      const suggestion = await openAIService.generateContentPackage({
+        title: asset.sourceTitle,
+        sourceDescription: asset.sourceDescription,
+        sourcePlatform: asset.sourcePlatform,
+        userTopic: asset.userTopic,
+        preferences: preferencesFromProfile(profile),
+      });
+      const savedSuggestion = await createAiSuggestion({ mediaAssetId: asset.id, userId: ctx.user.id, aiProfileId: profile.id, ...suggestion });
+      return { asset, suggestion: savedSuggestion, autoSuggested: true, notice: validated.publicAccessNotice };
+    }),
+    generateContent: protectedProcedure.input(z.object({ mediaAssetId: z.number().int().positive(), aiProfileId: z.number().int().positive().optional() })).mutation(async ({ ctx, input }) => {
+      const [asset, fallbackProfile] = await Promise.all([getMediaAssetForUser(input.mediaAssetId, ctx.user.id), getOrCreateDefaultAiProfile(ctx.user.id)]);
+      if (!asset) throw new Error("This imported media item was not found.");
+      const profile = input.aiProfileId ? await getAiProfileForUser(input.aiProfileId, ctx.user.id) : fallbackProfile;
+      if (!profile) throw new Error("The selected AI profile was not found.");
+      const suggestion = await openAIService.generateContentPackage({
+        title: asset.sourceTitle,
+        sourceDescription: asset.sourceDescription,
+        sourcePlatform: asset.sourcePlatform,
+        userTopic: asset.userTopic,
+        preferences: preferencesFromProfile(profile),
+      });
+      return createAiSuggestion({ mediaAssetId: asset.id, userId: ctx.user.id, aiProfileId: profile.id, ...suggestion });
+    }),
+    latestSuggestion: protectedProcedure.input(z.object({ mediaAssetId: z.number().int().positive() })).query(({ ctx, input }) => getLatestAiSuggestion(input.mediaAssetId, ctx.user.id)),
+    createProfile: protectedProcedure.input(profileInput).mutation(({ ctx, input }) => saveAiProfile(ctx.user.id, { ...input, isDefault: false })),
+    connectUploadPostAccount: protectedProcedure.input(z.object({ providerUserId: z.string().trim().min(2).max(255), displayName: z.string().trim().min(2).max(255), instagramHandle: z.string().trim().max(255).optional() })).mutation(({ ctx, input }) =>
+      addConnectedAccount(ctx.user.id, { ...input, provider: "upload-post", connectionStatus: "connected" }),
+    ),
+    publish: protectedProcedure.input(z.object({
+      mediaAssetId: z.number().int().positive(),
+      socialAccountId: z.number().int().positive(),
+      caption: z.string().trim().min(1).max(2200),
+      rightsConfirmed: z.literal(true),
+      scheduledFor: z.coerce.date().optional(),
+      timezone: z.string().trim().min(2).max(64).default("UTC"),
+    })).mutation(async ({ ctx, input }) => {
+      const [asset, account] = await Promise.all([
+        getMediaAssetForUser(input.mediaAssetId, ctx.user.id),
+        getConnectedAccountForUser(input.socialAccountId, ctx.user.id),
+      ]);
+      if (!asset) throw new Error("This imported media item was not found.");
+      if (!account || account.connectionStatus !== "connected") throw new Error("Connect an Upload-Post Instagram account before publishing.");
+      if (!uploadPostService.isConfigured()) throw new Error("The Upload-Post provider key is not configured.");
+      const preparation = preparePublishingJob({ hasConnectedAccount: true, rightsConfirmed: input.rightsConfirmed, scheduledFor: input.scheduledFor });
+
+      const providerResult = await uploadPostService.submitReel({
+        providerUserId: account.providerUserId,
+        videoUrl: asset.sourceUrl,
+        caption: input.caption,
+        scheduledFor: input.scheduledFor,
+        timezone: input.timezone,
+      });
+      const job = await recordProviderPublishingJob({
+        userId: ctx.user.id,
+        mediaAssetId: asset.id,
+        socialAccountId: account.id,
+        provider: "upload-post",
+        providerRequestId: providerResult.request_id ?? providerResult.job_id ?? null,
+        status: preparation.status,
+        caption: input.caption,
+        scheduledFor: preparation.scheduledFor,
+        timezone: input.timezone,
+        rightsConfirmed: true,
+        publishUrl: providerResult.post_url ?? null,
+        providerResponse: providerResult,
+      }, {
+        createJob: createPublishingJob,
+        markMediaQueued: (mediaAssetId, userId) => updateMediaAssetStatus(mediaAssetId, userId, "queued"),
+      });
+      return job;
+    }),
+    refreshPublishingStatus: protectedProcedure.input(z.object({ jobId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const job = (await listPublishingJobs(ctx.user.id)).find((item) => item.id === input.jobId);
+      if (!job) throw new Error("This publishing job was not found.");
+      if (!job.providerRequestId) return job;
+      try {
+        const providerResult = await uploadPostService.getRequestStatus(job.providerRequestId);
+        const updated = await updatePublishingJobStatus({
+          id: job.id,
+          userId: ctx.user.id,
+          status: mapProviderStatus(providerResult.status),
+          publishUrl: providerResult.post_url ?? job.publishUrl,
+          providerResponse: providerResult,
+        });
+        return updated;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to refresh the provider status.";
+        await updatePublishingJobStatus({
+          id: job.id,
+          userId: ctx.user.id,
+          status: job.status === "scheduled" ? "scheduled" : "processing",
+          publishUrl: job.publishUrl,
+          providerResponse: job.providerResponse ?? {},
+          lastError: message,
+        });
+        throw new Error(message);
+      }
+    }),
+  }),
 });
 
 export type AppRouter = typeof appRouter;

@@ -30,12 +30,55 @@ export type AiGenerationContext = {
 
 function buildPrompt(context: AiGenerationContext) {
   return [
-    "Create an editable Instagram Reel publishing package from the supplied, legitimately available metadata only.",
-    "Do not claim to have watched, heard, downloaded, or understood the source video. Treat the result as a suggestion.",
-    "Use no more than five hashtags and apply the provided profile preferences.",
+    "Create a concise, editable Instagram Reel publishing package using only the supplied topic and metadata.",
+    "Write direct, audience-ready social copy that follows the selected tone, length, language, emoji, hashtag, brand voice, and CTA preferences.",
+    "Never include caveats, safety notices, provenance notes, ownership language, disclaimers, capability statements, or phrases such as 'suggestion only'. Rights guidance is displayed elsewhere in the product.",
+    "When the topic is sparse, write a neutral but useful angle without claiming you watched or know the video content. Use no more than five hashtags.",
     "Source context:",
     JSON.stringify(context),
   ].join("\n\n");
+}
+
+const disclaimerPattern = /suggestion only|i (have not|haven't) (watched|downloaded|accessed)|source attribution|ownership marks|watermark|protected content|bypass sign-?in|dropreel does not|rights (must|are)|original instagram video/i;
+
+function topicFromContext(context: AiGenerationContext) {
+  const value = context.userTopic?.trim() || context.title?.trim() || context.sourceDescription?.trim() || "a creator-worthy idea";
+  return value.replace(/public instagram reel|public youtube video/gi, "").replace(/\s+/g, " ").trim() || "a creator-worthy idea";
+}
+
+function hashtagsFromContext(context: AiGenerationContext) {
+  const words = topicFromContext(context).match(/[A-Za-z]{4,}/g) ?? [];
+  const unique = Array.from(new Set(words.map((word) => `#${word.replace(/[^A-Za-z0-9]/g, "")}`).filter((tag) => tag.length > 4)));
+  return [...unique, "#CreatorTips", "#ContentIdeas", "#InstagramReels"].slice(0, 5);
+}
+
+function ctaFromPreference(preference: string) {
+  const normalized = preference.toLowerCase();
+  if (normalized.includes("comment")) return "Which part would you try first?";
+  if (normalized.includes("save")) return "Save this for your next content session.";
+  if (normalized.includes("share")) return "Share this with someone building their next post.";
+  if (normalized.includes("website")) return "Tap through to learn more.";
+  if (normalized.includes("follow")) return "Follow for more creator-ready ideas.";
+  return "What would you add to this?";
+}
+
+export function createUsefulFallbackPackage(context: AiGenerationContext): ContentPackage {
+  const topic = topicFromContext(context);
+  const emoji = context.preferences.emojiUsage.toLowerCase() === "none" ? "" : " ✨";
+  return {
+    caption: `${topic}${emoji}\n\nA clean idea to shape in your own voice. Keep the useful part, add your perspective, and make it yours.`,
+    hook: `${topic} — a simple angle worth saving.`,
+    hashtags: hashtagsFromContext(context),
+    cta: ctaFromPreference(context.preferences.ctaPreference),
+  };
+}
+
+export function hasDisclaimerContent(content: ContentPackage) {
+  return [content.caption, content.hook, content.cta].some((value) => disclaimerPattern.test(value));
+}
+
+export function normalizeContentPackage(content: ContentPackage, context: AiGenerationContext) {
+  return hasDisclaimerContent(content) ? createUsefulFallbackPackage(context) : content;
 }
 
 export class OpenAIService {
@@ -67,8 +110,12 @@ export class OpenAIService {
     });
 
     const raw = response.choices[0]?.message?.content;
-    if (typeof raw !== "string") throw new Error("The AI service did not return a readable content package.");
-    return contentPackageSchema.parse(JSON.parse(raw));
+    if (typeof raw !== "string") return createUsefulFallbackPackage(context);
+    try {
+      return normalizeContentPackage(contentPackageSchema.parse(JSON.parse(raw)), context);
+    } catch {
+      return createUsefulFallbackPackage(context);
+    }
   }
 
   async generateCaption(context: AiGenerationContext) {

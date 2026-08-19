@@ -1,7 +1,7 @@
 import { COOKIE_NAME } from "@shared/const";
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { openAIService } from "./aiContentService";
+import { createUsefulFallbackPackage, hasDisclaimerContent, openAIService } from "./aiContentService";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -128,7 +128,24 @@ export const appRouter = router({
       });
       return createAiSuggestion({ mediaAssetId: asset.id, userId: ctx.user.id, aiProfileId: profile.id, ...suggestion });
     }),
-    latestSuggestion: protectedProcedure.input(z.object({ mediaAssetId: z.number().int().positive() })).query(({ ctx, input }) => getLatestAiSuggestion(input.mediaAssetId, ctx.user.id)),
+    latestSuggestion: protectedProcedure.input(z.object({ mediaAssetId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const [suggestion, asset, profile] = await Promise.all([
+        getLatestAiSuggestion(input.mediaAssetId, ctx.user.id),
+        getMediaAssetForUser(input.mediaAssetId, ctx.user.id),
+        getOrCreateDefaultAiProfile(ctx.user.id),
+      ]);
+      if (!suggestion || !asset || !hasDisclaimerContent(suggestion)) return suggestion;
+      return {
+        ...suggestion,
+        ...createUsefulFallbackPackage({
+          title: asset.sourceTitle,
+          sourceDescription: asset.sourceDescription,
+          sourcePlatform: asset.sourcePlatform,
+          userTopic: asset.userTopic,
+          preferences: preferencesFromProfile(profile),
+        }),
+      };
+    }),
     createProfile: protectedProcedure.input(profileInput).mutation(({ ctx, input }) => saveAiProfile(ctx.user.id, { ...input, isDefault: false })),
     connectUploadPostAccount: protectedProcedure.input(z.object({ providerUserId: z.string().trim().min(2).max(255), displayName: z.string().trim().min(2).max(255), instagramHandle: z.string().trim().max(255).optional() })).mutation(({ ctx, input }) =>
       addConnectedAccount(ctx.user.id, { ...input, provider: "upload-post", connectionStatus: "connected" }),

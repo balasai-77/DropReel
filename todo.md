@@ -34,3 +34,7 @@
 - [x] Replace broad utility-class overrides with maintainable premium theme tokens and component-specific styling.
 - [x] Consolidate the signed-in creation workspace into fewer, clearer stages while preserving required controls.
 - [x] Exercise the redesigned link import, AI suggestion, and publish-preparation controls after the visual refactor.
+- [x] Replace generic rights-disclaimer AI fallbacks with usable, profile-aware caption, hook, hashtag, and CTA suggestions.
+- [x] Keep rights and attribution guidance in dedicated interface notices rather than generated publishing copy.
+- [x] Add regression coverage for useful fallback suggestions and verify the corrected editor output.
+- [x] Add an API-boundary regression test proving legacy disclaimer-heavy suggestions are sanitized before reaching the editor.

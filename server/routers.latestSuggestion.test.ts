@@ -22,6 +22,7 @@ const dbMocks = vi.hoisted(() => ({
 }));
 const uploadMocks = vi.hoisted(() => ({
   getInstagramReadiness: vi.fn(),
+  getProfileAnalytics: vi.fn(),
   isConfigured: vi.fn(() => true),
   submitReel: vi.fn(),
   getRequestStatus: vi.fn(),
@@ -162,5 +163,18 @@ describe("workspace.providerReadiness", () => {
       { accountId: 4, ready: true, reason: null },
       { accountId: 5, ready: false, reason: "Instagram authorization expired." },
     ]);
+  });
+
+  it("returns available account metrics and a clear partial-data state when provider insights cannot be read", async () => {
+    dbMocks.getConnectedAccountForUser.mockResolvedValue({ id: 4, providerUserId: "profile_alpha", connectionStatus: "connected" });
+    dbMocks.listPublishingJobs.mockResolvedValue([{ id: 12, socialAccountId: 4, status: "published" }]);
+    uploadMocks.getProfileAnalytics.mockRejectedValue(new Error("Insights are unavailable for this profile."));
+
+    const caller = appRouter.createCaller(createContext());
+    const result = await caller.workspace.accountAnalytics({ socialAccountId: 4 });
+
+    expect(result.dataState).toBe("partial");
+    expect(result.metrics.reach).toBeNull();
+    expect(result.recommendations.some((item) => item.source === "availability")).toBe(true);
   });
 });

@@ -181,6 +181,20 @@ export class UploadPostService {
     return this.extractInstagramAccount(profile);
   }
 
+  async getProfileAnalytics(username: string) {
+    const response = await fetch(`${PROVIDER_BASE_URL}/analytics/${encodeURIComponent(username)}`, { headers: this.headers() });
+    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) throw new UploadPostError(providerMessage(response.status, json, "Unable to retrieve account analytics from Upload-Post."), response.status);
+    return json;
+  }
+
+  async getPostAnalytics(requestId: string) {
+    const response = await fetch(`${PROVIDER_BASE_URL}/uploadposts/post-analytics/${encodeURIComponent(requestId)}`, { headers: this.headers() });
+    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) throw new UploadPostError(providerMessage(response.status, json, "Unable to retrieve post analytics from Upload-Post."), response.status);
+    return json;
+  }
+
   async getInstagramReadiness(username: string) {
     if (!this.isConfigured()) return { ready: false as const, account: null, reason: "Upload-Post is not configured on the server." };
     try {

@@ -2,6 +2,8 @@ import { COOKIE_NAME } from "@shared/const";
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { createUsefulFallbackPackage, hasDisclaimerContent, openAIService } from "./aiContentService";
+import { buildDeepAccountAnalytics } from "./analyticsEngine";
+import { analyticsAiService } from "./analyticsAiService";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -43,6 +45,22 @@ const profileInput = z.object({
   autoSuggest: z.boolean().default(true),
 });
 
+async function loadAccountAnalytics(userId: number, socialAccountId: number) {
+  const account = await getConnectedAccountForUser(socialAccountId, userId);
+  if (!account) throw new Error("The selected Instagram profile was not found.");
+  const jobs = (await listPublishingJobs(userId)).filter((job) => job.socialAccountId === account.id);
+  try {
+    const providerMetrics = await uploadPostService.getProfileAnalytics(account.providerUserId);
+    const recentPublished = jobs.filter((job) => job.providerRequestId && job.status === "published").slice(0, 12);
+    const postResults = await Promise.allSettled(recentPublished.map((job) => uploadPostService.getPostAnalytics(job.providerRequestId!)));
+    const postAnalytics = postResults.flatMap((result, index) => result.status === "fulfilled" ? [{ caption: recentPublished[index]?.caption ?? "Published Reel", data: result.value }] : []);
+    return { account, analytics: buildDeepAccountAnalytics({ jobs, providerMetrics, postAnalytics }) };
+  } catch (error) {
+    const providerError = error instanceof Error ? error.message : "Provider metrics are temporarily unavailable.";
+    return { account, analytics: buildDeepAccountAnalytics({ jobs, providerMetrics: null, providerError, postAnalytics: [] }) };
+  }
+}
+
 function preferencesFromProfile(profile: Awaited<ReturnType<typeof getOrCreateDefaultAiProfile>>) {
   return {
     tone: profile.tone,
@@ -80,6 +98,14 @@ export const appRouter = router({
         listPublishingJobs(ctx.user.id),
       ]);
       return { profile, mediaAssets, aiProfiles, accounts, jobs, providerConfigured: uploadPostService.isConfigured() };
+    }),
+    accountAnalytics: protectedProcedure.input(z.object({ socialAccountId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+      const { account, analytics } = await loadAccountAnalytics(ctx.user.id, input.socialAccountId);
+      return { account, ...analytics };
+    }),
+    generateAnalyticsGrowthPlan: protectedProcedure.input(z.object({ socialAccountId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+      const { account, analytics } = await loadAccountAnalytics(ctx.user.id, input.socialAccountId);
+      return { account, analytics, plan: await analyticsAiService.generateGrowthPlan(analytics) };
     }),
     importFromLink: protectedProcedure.input(importLinkSchema).mutation(async ({ ctx, input }) => {
       const validated = await validatePublicMediaLink(input.sourceUrl);

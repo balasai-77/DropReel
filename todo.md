@@ -53,3 +53,11 @@
 - [x] Verify readiness for each stored connected Instagram profile independently through Upload-Post account data.
 - [x] Introduce a testable profile delivery view model covering readiness badges, all jobs, and per-job refresh eligibility.
 - [x] Add regression coverage for independent profile readiness and the complete account delivery presentation model.
+- [x] Define a privacy-conscious analytics model for account performance, content outcomes, and metric availability.
+- [x] Build a premium deep analytics workspace with account health, performance trends, content-pattern analysis, and growth recommendations.
+- [x] Add AI-assisted improvement recommendations grounded only in available account and publishing data, with clear data-availability states.
+- [x] Test analytics calculations, recommendation priority rules, and empty or limited-metric handling.
+- [x] Retrieve real provider time-series and post-level analytics for connected profiles when available.
+- [x] Analyze content patterns from available post metrics and render trends, strongest posts, and improvement opportunities.
+- [x] Generate structured server-side AI analytics recommendations from available metrics and publishing history, with partial-data safeguards.
+- [x] Add regression coverage for provider trend extraction, post-pattern analysis, and structured AI analytics output.

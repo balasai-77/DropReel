@@ -66,3 +66,8 @@
 - [x] Add redirect-construction regression coverage and verify the repaired authorization handoff.
 - [x] Make the approved Upload-Post callback URL a server-configurable production setting with a stable default.
 - [ ] Confirm the provider allowlists the production callback and complete an end-to-end authorized Instagram connection round trip.
+- [x] Temporarily relay only permitted, directly retrievable source video through the server for provider delivery without persisting video bytes.
+- [x] Hide connected Instagram handles and provider-profile details from the publishing interface while retaining secure account selection.
+- [ ] Mark temporary delivery media for deletion five minutes after a successful provider publish and remove its server-side bytes and database reference.
+- [ ] Add a durable cleanup trigger, lifecycle tests, and privacy-focused interface verification for temporary delivery media.
+- [x] Add a visible publish-form notice explaining that the authorized direct-media relay keeps no video copy and is revoked about five minutes after a terminal provider status.

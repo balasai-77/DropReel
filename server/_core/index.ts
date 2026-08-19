@@ -8,6 +8,8 @@ import { registerStorageProxy } from "./storageProxy";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
+import { relayTemporaryVideo } from "../mediaDeliveryRelay";
+import { handleTemporaryDeliveryCleanup } from "../temporaryDeliveryCleanup";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -36,6 +38,9 @@ async function startServer() {
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
   registerStorageProxy(app);
   registerOAuthRoutes(app);
+  app.get("/api/media-delivery/:token.mp4", relayTemporaryVideo);
+  app.head("/api/media-delivery/:token.mp4", relayTemporaryVideo);
+  app.post("/api/scheduled/temporary-delivery-cleanup", handleTemporaryDeliveryCleanup);
   // tRPC API
   app.use(
     "/api/trpc",

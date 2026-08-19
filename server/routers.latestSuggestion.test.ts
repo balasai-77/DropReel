@@ -25,6 +25,7 @@ const uploadMocks = vi.hoisted(() => ({
   getInstagramReadiness: vi.fn(),
   getProfileAnalytics: vi.fn(),
   isConfigured: vi.fn(() => true),
+  verifyPublicVideo: vi.fn(),
   submitReel: vi.fn(),
   getRequestStatus: vi.fn(),
 }));
@@ -122,7 +123,7 @@ describe("workspace.providerReadiness", () => {
     dbMocks.getMediaAssetForUser.mockResolvedValue({ id: 9, sourceUrl: "https://www.instagram.com/reel/abc123/" });
     dbMocks.getConnectedAccountForUser.mockResolvedValue({ id: 4, providerUserId: "dropreel_1", connectionStatus: "connected" });
     uploadMocks.isConfigured.mockReturnValue(true);
-    uploadMocks.submitReel.mockRejectedValue(new Error("Publishing requires a publicly reachable direct video URL ending in .mp4, .mov, or .webm."));
+    uploadMocks.verifyPublicVideo.mockRejectedValue(new Error("Publishing requires a publicly reachable direct video URL ending in .mp4, .mov, or .webm."));
 
     const caller = appRouter.createCaller(createContext());
 

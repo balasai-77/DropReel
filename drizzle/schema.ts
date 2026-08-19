@@ -2,6 +2,7 @@ import {
   boolean,
   int,
   json,
+  index,
   mysqlEnum,
   mysqlTable,
   text,
@@ -120,6 +121,18 @@ export const publishingJobs = mysqlTable("publishing_jobs", {
   publishUrl: text("publishUrl"),
   providerResponse: json("providerResponse").$type<Record<string, unknown>>(),
   lastError: text("lastError"),
+  deliveryTokenHash: varchar("deliveryTokenHash", { length: 128 }).unique(),
+  deliverySourceUrl: text("deliverySourceUrl"),
+  deliveryCleanupAt: timestamp("deliveryCleanupAt"),
+  deliveryAccessRevokedAt: timestamp("deliveryAccessRevokedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => [index("publishing_delivery_cleanup_idx").on(table.deliveryCleanupAt)]);
+
+export const maintenanceTasks = mysqlTable("maintenance_tasks", {
+  id: int("id").autoincrement().primaryKey(),
+  taskKey: varchar("taskKey", { length: 96 }).notNull().unique(),
+  taskUid: varchar("taskUid", { length: 65 }).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -134,3 +147,4 @@ export type ConnectedSocialAccount = typeof connectedSocialAccounts.$inferSelect
 export type InsertConnectedSocialAccount = typeof connectedSocialAccounts.$inferInsert;
 export type PublishingJob = typeof publishingJobs.$inferSelect;
 export type InsertPublishingJob = typeof publishingJobs.$inferInsert;
+export type MaintenanceTask = typeof maintenanceTasks.$inferSelect;

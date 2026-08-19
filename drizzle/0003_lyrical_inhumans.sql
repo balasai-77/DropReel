@@ -1,0 +1,1 @@
+ALTER TABLE `publishing_jobs` ADD `deliverySourceUrl` text;

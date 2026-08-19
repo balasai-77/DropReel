@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   aiProfiles,
@@ -10,6 +10,7 @@ import {
   InsertMediaAsset,
   InsertPublishingJob,
   mediaAssets,
+  maintenanceTasks,
   publishingJobs,
   InsertUser,
   users,
@@ -210,6 +211,67 @@ export async function listPublishingJobs(userId: number) {
   return db.select().from(publishingJobs).where(eq(publishingJobs.userId, userId)).orderBy(desc(publishingJobs.updatedAt));
 }
 
+export async function findPublishingJobByDeliveryToken(tokenHash: string) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(publishingJobs).where(and(
+    eq(publishingJobs.deliveryTokenHash, tokenHash),
+    isNull(publishingJobs.deliveryAccessRevokedAt),
+  )).limit(1))[0];
+}
+
+export async function attachTemporaryDelivery(input: {
+  jobId: number;
+  userId: number;
+  tokenHash: string;
+  sourceUrl: string;
+}) {
+  const db = ensureDb(await getDb());
+  await db.update(publishingJobs).set({
+    deliveryTokenHash: input.tokenHash,
+    deliverySourceUrl: input.sourceUrl,
+    deliveryCleanupAt: null,
+    deliveryAccessRevokedAt: null,
+  }).where(and(eq(publishingJobs.id, input.jobId), eq(publishingJobs.userId, input.userId)));
+  return (await db.select().from(publishingJobs).where(eq(publishingJobs.id, input.jobId)).limit(1))[0];
+}
+
+export async function listDueTemporaryDeliveryCleanup(now = new Date()) {
+  const db = ensureDb(await getDb());
+  return db.select().from(publishingJobs).where(and(
+    lte(publishingJobs.deliveryCleanupAt, now),
+    isNull(publishingJobs.deliveryAccessRevokedAt),
+  ));
+}
+
+export async function listActiveTemporaryDeliveryJobs() {
+  const db = ensureDb(await getDb());
+  return db.select().from(publishingJobs).where(and(
+    isNotNull(publishingJobs.deliveryTokenHash),
+    isNotNull(publishingJobs.deliverySourceUrl),
+    isNull(publishingJobs.deliveryAccessRevokedAt),
+  ));
+}
+
+export async function revokeTemporaryDelivery(jobId: number) {
+  const db = ensureDb(await getDb());
+  await db.update(publishingJobs).set({
+    deliveryTokenHash: null,
+    deliverySourceUrl: null,
+    deliveryAccessRevokedAt: new Date(),
+  }).where(eq(publishingJobs.id, jobId));
+}
+
+export async function getMaintenanceTask(taskKey: string) {
+  const db = ensureDb(await getDb());
+  return (await db.select().from(maintenanceTasks).where(eq(maintenanceTasks.taskKey, taskKey)).limit(1))[0];
+}
+
+export async function saveMaintenanceTask(taskKey: string, taskUid: string) {
+  const db = ensureDb(await getDb());
+  await db.insert(maintenanceTasks).values({ taskKey, taskUid }).onDuplicateKeyUpdate({ set: { taskUid } });
+  return (await db.select().from(maintenanceTasks).where(eq(maintenanceTasks.taskKey, taskKey)).limit(1))[0]!;
+}
+
 export async function updatePublishingJobStatus(input: {
   id: number;
   userId: number;
@@ -217,6 +279,8 @@ export async function updatePublishingJobStatus(input: {
   publishUrl?: string | null;
   providerResponse: Record<string, unknown>;
   lastError?: string | null;
+  providerRequestId?: string | null;
+  deliveryCleanupAt?: Date | null;
 }) {
   const db = ensureDb(await getDb());
   await db.update(publishingJobs).set({
@@ -224,6 +288,8 @@ export async function updatePublishingJobStatus(input: {
     publishUrl: input.publishUrl ?? null,
     providerResponse: input.providerResponse,
     lastError: input.lastError ?? null,
+    ...(input.providerRequestId !== undefined ? { providerRequestId: input.providerRequestId } : {}),
+    ...(input.deliveryCleanupAt !== undefined ? { deliveryCleanupAt: input.deliveryCleanupAt } : {}),
   }).where(and(eq(publishingJobs.id, input.id), eq(publishingJobs.userId, input.userId)));
   return (await db.select().from(publishingJobs).where(and(eq(publishingJobs.id, input.id), eq(publishingJobs.userId, input.userId))).limit(1))[0];
 }

@@ -9,6 +9,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import {
   addConnectedAccount,
+  attachTemporaryDelivery,
   createAiSuggestion,
   createMediaAsset,
   createPublishingJob,
@@ -21,6 +22,7 @@ import {
   listConnectedAccounts,
   listMediaAssets,
   listPublishingJobs,
+  revokeTemporaryDelivery,
   saveAiProfile,
   updateMediaAssetStatus,
   updatePublishingJobStatus,
@@ -28,8 +30,9 @@ import {
 } from "./db";
 import { importLinkSchema, validatePublicMediaLink } from "./importValidator";
 import { preparePublishingJob } from "./publishingWorkflow";
-import { recordProviderPublishingJob } from "./publishingJobPersistence";
 import { getUploadPostRedirectUrl, mapProviderStatus, providerProfileUsername, uploadPostService } from "./uploadPost";
+import { cleanupAtForTerminalProviderStatus } from "./deliveryLifecycle";
+import { createTemporaryDeliveryUrl, hashDeliveryToken } from "./mediaDeliveryRelay";
 
 const profileInput = z.object({
   name: z.string().trim().min(2).max(120),
@@ -97,15 +100,21 @@ export const appRouter = router({
         listConnectedAccounts(ctx.user.id),
         listPublishingJobs(ctx.user.id),
       ]);
-      return { profile, mediaAssets, aiProfiles, accounts, jobs, providerConfigured: uploadPostService.isConfigured() };
+      const privateAccounts = accounts.map((account, index) => ({
+        id: account.id,
+        displayName: `Connected Instagram account ${index + 1}`,
+        instagramHandle: null,
+        connectionStatus: account.connectionStatus,
+      }));
+      return { profile, mediaAssets, aiProfiles, accounts: privateAccounts, jobs, providerConfigured: uploadPostService.isConfigured() };
     }),
     accountAnalytics: protectedProcedure.input(z.object({ socialAccountId: z.number().int().positive() })).query(async ({ ctx, input }) => {
       const { account, analytics } = await loadAccountAnalytics(ctx.user.id, input.socialAccountId);
-      return { account, ...analytics };
+      return analytics;
     }),
     generateAnalyticsGrowthPlan: protectedProcedure.input(z.object({ socialAccountId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const { account, analytics } = await loadAccountAnalytics(ctx.user.id, input.socialAccountId);
-      return { account, analytics, plan: await analyticsAiService.generateGrowthPlan(analytics) };
+      return { analytics, plan: await analyticsAiService.generateGrowthPlan(analytics) };
     }),
     importFromLink: protectedProcedure.input(importLinkSchema).mutation(async ({ ctx, input }) => {
       const validated = await validatePublicMediaLink(input.sourceUrl);
@@ -203,7 +212,7 @@ export const appRouter = router({
         instagramHandle: account.username,
         connectionStatus: "connected",
       });
-      return { connected: true as const, account: saved, reason: null };
+      return { connected: true as const, account: { id: saved.id, connectionStatus: saved.connectionStatus }, reason: null };
     }),
     publish: protectedProcedure.input(z.object({
       mediaAssetId: z.number().int().positive(),
@@ -223,31 +232,53 @@ export const appRouter = router({
       if (!uploadPostService.isConfigured()) throw new Error("The Upload-Post provider key is not configured.");
       const preparation = preparePublishingJob({ hasConnectedAccount: true, rightsConfirmed: input.rightsConfirmed, scheduledFor: input.scheduledFor });
 
-      const providerResult = await uploadPostService.submitReel({
-        providerUserId: account.providerUserId,
-        videoUrl: input.videoUrl,
-        caption: input.caption,
-        scheduledFor: input.scheduledFor,
-        timezone: input.timezone,
-      });
-      const job = await recordProviderPublishingJob({
+      await uploadPostService.verifyPublicVideo(input.videoUrl);
+      const deliveryToken = randomUUID().replace(/-/g, "");
+      const draft = await createPublishingJob({
         userId: ctx.user.id,
         mediaAssetId: asset.id,
         socialAccountId: account.id,
         provider: "upload-post",
-        providerRequestId: providerResult.request_id ?? providerResult.job_id ?? null,
+        providerRequestId: `handoff-${deliveryToken.slice(0, 16)}`,
         status: preparation.status,
         caption: input.caption,
         scheduledFor: preparation.scheduledFor,
         timezone: input.timezone,
         rightsConfirmed: true,
-        publishUrl: providerResult.post_url ?? null,
-        providerResponse: providerResult,
-      }, {
-        createJob: createPublishingJob,
-        markMediaQueued: (mediaAssetId, userId) => updateMediaAssetStatus(mediaAssetId, userId, "queued"),
       });
-      return job;
+      await attachTemporaryDelivery({ jobId: draft.id, userId: ctx.user.id, tokenHash: hashDeliveryToken(deliveryToken), sourceUrl: input.videoUrl });
+
+      try {
+        const providerResult = await uploadPostService.submitReel({
+          providerUserId: account.providerUserId,
+          videoUrl: createTemporaryDeliveryUrl(deliveryToken),
+          caption: input.caption,
+          scheduledFor: input.scheduledFor,
+          timezone: input.timezone,
+        });
+        const status = mapProviderStatus(providerResult.status) === "published" ? "published" : preparation.status;
+        const job = await updatePublishingJobStatus({
+          id: draft.id,
+          userId: ctx.user.id,
+          status,
+          publishUrl: providerResult.post_url ?? null,
+          providerResponse: providerResult,
+          providerRequestId: providerResult.job_id ?? providerResult.request_id ?? draft.providerRequestId,
+          deliveryCleanupAt: cleanupAtForTerminalProviderStatus(status),
+        });
+        await updateMediaAssetStatus(asset.id, ctx.user.id, "queued");
+        return job;
+      } catch (error) {
+        await revokeTemporaryDelivery(draft.id);
+        await updatePublishingJobStatus({
+          id: draft.id,
+          userId: ctx.user.id,
+          status: "failed",
+          providerResponse: {},
+          lastError: error instanceof Error ? error.message : "The provider rejected the temporary delivery handoff.",
+        });
+        throw error;
+      }
     }),
     refreshPublishingStatus: protectedProcedure.input(z.object({ jobId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
       const job = (await listPublishingJobs(ctx.user.id)).find((item) => item.id === input.jobId);
@@ -255,12 +286,14 @@ export const appRouter = router({
       if (!job.providerRequestId) return job;
       try {
         const providerResult = await uploadPostService.getRequestStatus(job.providerRequestId);
+        const status = mapProviderStatus(providerResult.status);
         const updated = await updatePublishingJobStatus({
           id: job.id,
           userId: ctx.user.id,
-          status: mapProviderStatus(providerResult.status),
+          status,
           publishUrl: providerResult.post_url ?? job.publishUrl,
           providerResponse: providerResult,
+          deliveryCleanupAt: cleanupAtForTerminalProviderStatus(status),
         });
         return updated;
       } catch (error) {

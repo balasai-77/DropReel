@@ -57,7 +57,7 @@ export function mapProviderStatus(value: string | undefined): "scheduled" | "pro
   return "processing";
 }
 
-function isDirectPublicVideo(url: string) {
+export function isDirectPublicVideo(url: string) {
   try {
     const parsed = new URL(url);
     return /^https:$/.test(parsed.protocol) && /\.(mp4|mov|webm)(?:$|\?)/i.test(`${parsed.pathname}${parsed.search}`);
@@ -74,7 +74,7 @@ function isPrivateAddress(address: string) {
   return first === 10 || first === 127 || first === 0 || (first === 169 && second === 254) || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
 }
 
-async function assertPublicMediaOrigin(url: string) {
+export async function assertPublicMediaOrigin(url: string) {
   const parsed = new URL(url);
   if (parsed.protocol !== "https:") throw new UploadPostError("Use an HTTPS public media URL for publishing.");
   const hostname = parsed.hostname.toLowerCase();
@@ -89,7 +89,7 @@ async function assertPublicMediaOrigin(url: string) {
   }
 }
 
-async function fetchVerifiedPublicMedia(url: string, init: RequestInit) {
+export async function fetchVerifiedPublicMedia(url: string, init: RequestInit) {
   let currentUrl = url;
   for (let redirectCount = 0; redirectCount < 4; redirectCount += 1) {
     await assertPublicMediaOrigin(currentUrl);
@@ -261,7 +261,8 @@ export class UploadPostService {
   }
 
   async getRequestStatus(requestId: string) {
-    return this.request(`/uploadposts/status?request_id=${encodeURIComponent(requestId)}`, { headers: this.headers() }, "Unable to refresh the publishing provider status.");
+    const key = requestId.startsWith("job_") ? "job_id" : "request_id";
+    return this.request(`/uploadposts/status?${key}=${encodeURIComponent(requestId)}`, { headers: this.headers() }, "Unable to refresh the publishing provider status.");
   }
 }
 

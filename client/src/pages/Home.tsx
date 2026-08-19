@@ -86,9 +86,7 @@ export default function Home() {
   const [scheduleMode, setScheduleMode] = useState<"now" | "later">("now");
   const [scheduleAt, setScheduleAt] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
-  const [providerUserId, setProviderUserId] = useState("");
-  const [accountName, setAccountName] = useState("");
-  const [instagramHandle, setInstagramHandle] = useState("");
+  const [publishVideoUrl, setPublishVideoUrl] = useState("");
   const [profileName, setProfileName] = useState("");
   const [profileTone, setProfileTone] = useState("Casual");
   const [profileLength, setProfileLength] = useState("Medium");
@@ -101,6 +99,7 @@ export default function Home() {
   const [profileAutoSuggest, setProfileAutoSuggest] = useState(true);
 
   const overviewQuery = trpc.workspace.overview.useQuery(undefined, { enabled: isAuthenticated });
+  const providerReadinessQuery = trpc.workspace.providerReadiness.useQuery(undefined, { enabled: isAuthenticated, retry: false });
   const selectedAsset = overviewQuery.data?.mediaAssets.find((asset) => asset.id === selectedAssetId) ?? overviewQuery.data?.mediaAssets[0];
   const selectedProfile = overviewQuery.data?.aiProfiles.find((profile) => profile.id === selectedProfileId) ?? overviewQuery.data?.profile;
   const suggestionInput = useMemo(() => ({ mediaAssetId: selectedAsset?.id ?? 0 }), [selectedAsset?.id]);
@@ -118,6 +117,16 @@ export default function Home() {
     if (overviewQuery.data?.mediaAssets[0] && !selectedAssetId) setSelectedAssetId(overviewQuery.data.mediaAssets[0].id);
     if (overviewQuery.data?.profile && !selectedProfileId) setSelectedProfileId(overviewQuery.data.profile.id);
   }, [overviewQuery.data, selectedAssetId, selectedProfileId]);
+
+  useEffect(() => {
+    if (selectedAsset?.sourceUrl) setPublishVideoUrl((current) => current || selectedAsset.sourceUrl);
+  }, [selectedAsset?.id, selectedAsset?.sourceUrl]);
+
+  useEffect(() => {
+    if (!isAuthenticated || new URLSearchParams(window.location.search).get("provider_connected") !== "instagram") return;
+    setConnectOpen(true);
+    window.history.replaceState({}, "", window.location.pathname);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     applySuggestion(latestSuggestionQuery.data);
@@ -156,14 +165,23 @@ export default function Home() {
     onError: (error) => toast.error(error.message),
   });
 
-  const connectMutation = trpc.workspace.connectUploadPostAccount.useMutation({
-    onSuccess: () => {
-      setConnectOpen(false);
-      setProviderUserId("");
-      setAccountName("");
-      setInstagramHandle("");
+  const startConnectionMutation = trpc.workspace.startInstagramConnection.useMutation({
+    onSuccess: ({ accessUrl }) => {
+      window.location.assign(accessUrl);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  const syncConnectionMutation = trpc.workspace.syncInstagramConnection.useMutation({
+    onSuccess: (result) => {
       utils.workspace.overview.invalidate();
-      toast.success("Instagram account is ready for publishing.");
+      utils.workspace.providerReadiness.invalidate();
+      if (result.connected) {
+        setConnectOpen(false);
+        toast.success("Instagram is connected and ready for publishing.");
+      } else {
+        toast.error(result.reason || "Instagram is not connected yet. Complete the authorized connection and try again.");
+      }
     },
     onError: (error) => toast.error(error.message),
   });
@@ -209,11 +227,13 @@ export default function Home() {
 
   const submitPublish = () => {
     if (!selectedAsset || !connectedAccount) return toast.error("Connect an Upload-Post Instagram account first.");
+    if (!providerReadinessQuery.data?.ready) return toast.error(providerReadinessQuery.data?.reason || "Instagram connection readiness is still being verified.");
     if (!rightsConfirmed) return toast.error("Confirm that you have publishing rights before continuing.");
     if (scheduleMode === "later" && !scheduleAt) return toast.error("Choose a future date and time for this Reel.");
     publishMutation.mutate({
       mediaAssetId: selectedAsset.id,
       socialAccountId: connectedAccount.id,
+      videoUrl: publishVideoUrl,
       caption: `${captionDraft}\n\n${hashtagsDraft.join(" ")}`.trim(),
       rightsConfirmed: true,
       scheduledFor: scheduleMode === "later" ? new Date(scheduleAt) : undefined,
@@ -228,6 +248,7 @@ export default function Home() {
 
   const connectedAccounts = overviewQuery.data?.accounts.filter((account) => account.connectionStatus === "connected") ?? [];
   const connectedAccount = connectedAccounts.find((account) => account.id === selectedAccountId) ?? connectedAccounts[0];
+  const providerReady = Boolean(connectedAccount && providerReadinessQuery.data?.ready);
   const suggestionReady = Boolean(captionDraft || latestSuggestionQuery.data);
 
   return (
@@ -319,8 +340,11 @@ export default function Home() {
               </section>
             </div> : <EmptyWorkspace />}
 
+            {selectedAsset && <PublishMediaUrlInput value={publishVideoUrl} onChange={setPublishVideoUrl} />}
+            {selectedAsset && <ProviderReadinessNotice ready={providerReadinessQuery.data?.ready} reason={providerReadinessQuery.data?.reason} />}
+
             {selectedAsset && <section className="premium-workspace-card mt-6 rounded-[24px] border p-5 sm:p-6"><div className="flex flex-col gap-4 border-b border-[#e8eee4] pb-5 lg:flex-row lg:items-center lg:justify-between"><div><p className="text-sm font-bold">Ready to hand off?</p><p className="mt-1 text-sm text-[#6e7c73]">Choose your account, review the final caption, then publish or schedule.</p></div>{connectedAccount ? <div className="flex items-center gap-2 rounded-full bg-blue-950 px-3 py-2 text-xs font-bold text-blue-300"><CheckCircle2 className="h-3.5 w-3.5" />{connectedAccount.displayName} connected</div> : <Button variant="outline" onClick={() => setConnectOpen(true)} className="rounded-xl border-blue-500 text-blue-300"><Instagram className="mr-2 h-4 w-4" />Connect Instagram</Button>}</div>
-              {connectOpen && <div className="mt-5 rounded-2xl border border-[#d8e4d6] bg-[#f7faf6] p-4"><div className="flex items-start justify-between"><div><p className="text-sm font-bold">Connect through Upload-Post</p><p className="mt-1 text-xs leading-5 text-[#6c7b71]">First connect your Instagram account in your Upload-Post workspace, then save that provider profile ID here. This keeps social authorization with the provider.</p></div><Button size="icon" variant="ghost" onClick={() => setConnectOpen(false)}><X className="h-4 w-4" /></Button></div><div className="mt-4 grid gap-3 md:grid-cols-3"><Input value={providerUserId} onChange={(event) => setProviderUserId(event.target.value)} placeholder="Provider profile ID" /><Input value={accountName} onChange={(event) => setAccountName(event.target.value)} placeholder="Account display name" /><Input value={instagramHandle} onChange={(event) => setInstagramHandle(event.target.value)} placeholder="@instagram_handle (optional)" /></div><div className="mt-3 flex items-center justify-between"><a href="https://app.upload-post.com" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#167051] hover:underline">Open Upload-Post <ExternalLink className="h-3 w-3" /></a><Button size="sm" disabled={!providerUserId || !accountName || connectMutation.isPending} onClick={() => connectMutation.mutate({ providerUserId, displayName: accountName, instagramHandle: instagramHandle || undefined })} className="rounded-lg bg-[#115e59] text-white">Save connection</Button></div></div>}
+              {connectOpen && <div className="premium-connect-panel mt-5 rounded-2xl border p-4"><div className="flex items-start justify-between"><div><p className="text-sm font-bold text-slate-100">Connect Instagram securely</p><p className="mt-1 max-w-2xl text-xs leading-5 text-slate-400">Continue to Upload-Post’s authorized connection page. Instagram authentication happens there through the supported provider flow; DropReel never asks for, receives, or stores your Instagram password.</p></div><Button size="icon" variant="ghost" onClick={() => setConnectOpen(false)}><X className="h-4 w-4" /></Button></div><div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><span className="flex items-center gap-2 text-xs text-blue-300"><ShieldCheck className="h-4 w-4" />Secure OAuth · encrypted provider token storage</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={syncConnectionMutation.isPending} onClick={() => syncConnectionMutation.mutate()} className="rounded-lg border-blue-700 text-blue-300">{syncConnectionMutation.isPending ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-2 h-3.5 w-3.5" />}I’ve connected</Button><Button size="sm" disabled={startConnectionMutation.isPending} onClick={() => startConnectionMutation.mutate()} className="premium-primary rounded-lg">{startConnectionMutation.isPending ? <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" /> : <ExternalLink className="mr-2 h-3.5 w-3.5" />}Continue securely</Button></div></div></div>}
               <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1fr]"><div><Label className="text-xs font-bold uppercase tracking-[0.08em] text-slate-400">Final caption</Label><Textarea value={`${captionDraft}${hashtagsDraft.length ? `\n\n${hashtagsDraft.join(" ")}` : ""}`} onChange={(event) => { const [caption, ...tags] = event.target.value.split("\n\n"); setCaptionDraft(caption); setHashtagsDraft(tags.join(" ").split(/\s+/).filter(Boolean)); }} className="premium-suggestion-input mt-2 min-h-36 resize-none rounded-xl text-sm leading-6" /></div><div><Label className="text-xs font-bold uppercase tracking-[0.08em] text-slate-400">Instagram account</Label>{connectedAccounts.length ? <Select value={String(connectedAccount?.id ?? "")} onValueChange={(value) => setSelectedAccountId(Number(value))}><SelectTrigger className="mt-2 h-10 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{connectedAccounts.map((account) => <SelectItem key={account.id} value={String(account.id)}>{account.instagramHandle || account.displayName}</SelectItem>)}</SelectContent></Select> : <div className="premium-status-outline mt-2 rounded-xl border border-dashed px-3 py-3 text-xs">Connect an account to unlock publishing.</div>}<div className="premium-final-preview mt-3 rounded-xl p-3"><div className="flex items-center gap-2 text-xs font-bold"><Instagram className="h-3.5 w-3.5" />Final Instagram Reel preview</div><p className="mt-1 text-[11px] text-blue-100/80">Posting to {connectedAccount?.instagramHandle || connectedAccount?.displayName || "your selected account"} with the caption shown.</p></div><Label className="mt-4 block text-xs font-bold uppercase tracking-[0.08em] text-slate-400">Publish timing</Label><div className="premium-timing mt-2 flex rounded-xl p-1"><button onClick={() => setScheduleMode("now")} className={cn("flex-1 rounded-lg px-3 py-2 text-xs font-bold", scheduleMode === "now" ? "premium-timing-active" : "text-slate-400")}>Publish now</button><button onClick={() => setScheduleMode("later")} className={cn("flex-1 rounded-lg px-3 py-2 text-xs font-bold", scheduleMode === "later" ? "premium-timing-active" : "text-slate-400")}>Schedule</button></div>{scheduleMode === "later" ? <Input type="datetime-local" value={scheduleAt} onChange={(event) => setScheduleAt(event.target.value)} className="mt-3 h-10 rounded-xl" /> : <div className="premium-status-outline mt-3 flex items-center gap-2 rounded-xl border border-dashed px-3 py-3 text-xs"><Clock3 className="h-3.5 w-3.5" />Provider processes delivery asynchronously.</div>}<div className="premium-rights mt-5 flex items-start gap-2.5 rounded-xl p-3"><Checkbox id="rights" checked={rightsConfirmed} onCheckedChange={(value) => setRightsConfirmed(value === true)} className="mt-0.5 border-blue-400 data-[state=checked]:bg-blue-600" /><Label htmlFor="rights" className="cursor-pointer text-xs leading-5">I confirm that I have the right to publish this media to the selected Instagram account and understand that source attribution is retained.</Label></div></div></div>
               <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="premium-source-meta flex items-center gap-2 text-xs"><ShieldCheck className="h-4 w-4 text-blue-400" />AI copy remains editable. Nothing is posted without your action.</div><Button onClick={submitPublish} disabled={!suggestionReady || publishMutation.isPending || !connectedAccount} className="premium-primary h-11 rounded-xl px-6 text-sm font-bold">{publishMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : scheduleMode === "later" ? <Clock3 className="mr-2 h-4 w-4" /> : <Rocket className="mr-2 h-4 w-4" />}{scheduleMode === "later" ? "Schedule Reel" : "Publish to Instagram"}</Button></div>
             </section>}
@@ -339,6 +363,8 @@ export default function Home() {
 
 function InfoMetric({ label, value }: { label: string; value: string }) { return <div className="premium-metric px-2.5 py-3"><p className="premium-metric-label text-[10px] font-bold uppercase tracking-[0.08em]">{label}</p><p className="mt-1 truncate text-xs font-bold capitalize">{value}</p></div>; }
 function SectionHeader({ eyebrow, title, description }: { eyebrow: string; title: string; description: string }) { return <div className="mb-6"><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#17795d]">{eyebrow}</p><h1 className="mt-2 text-3xl font-black tracking-[-0.05em] text-[#20352a]">{title}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#718077]">{description}</p></div>; }
+function PublishMediaUrlInput({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <div className="premium-workspace-card mt-6 rounded-2xl border p-4"><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div><p className="text-sm font-bold text-slate-100">Publishable video URL</p><p className="mt-1 text-xs text-slate-400">Upload-Post requires a direct public <b>.mp4</b>, <b>.mov</b>, or <b>.webm</b> URL. A public Reel page link is for attribution and preview, not delivery.</p></div><span className="rounded-full bg-blue-950 px-2.5 py-1 text-[10px] font-bold text-blue-300">DIRECT MEDIA REQUIRED</span></div><Input value={value} onChange={(event) => onChange(event.target.value)} type="url" placeholder="https://cdn.example.com/your-reel.mp4" className="premium-suggestion-input mt-3 h-10 rounded-xl text-sm" /></div>; }
+function ProviderReadinessNotice({ ready, reason }: { ready: boolean | undefined; reason: string | null | undefined }) { const pending = ready === undefined; return <div className={cn("mt-3 rounded-xl border px-3 py-3 text-xs", ready ? "border-blue-800 bg-blue-950/70 text-blue-200" : "border-amber-700/60 bg-amber-950/30 text-amber-100")}><div className="flex items-center gap-2 font-bold">{ready ? <CheckCircle2 className="h-4 w-4" /> : <CircleAlert className="h-4 w-4" />}{ready ? "Instagram publishing is ready" : pending ? "Checking Instagram connection" : "Action required before publishing"}</div>{!ready && <p className="mt-1 leading-5 opacity-90">{reason || "Complete the secure Upload-Post connection, then return here and select I’ve connected."}</p>}</div>; }
 function EmptyWorkspace() { return <div className="premium-empty mt-8 rounded-[24px] border border-dashed p-10 text-center"><div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-blue-950 text-blue-300"><ImageIcon className="h-5 w-5" /></div><p className="mt-4 text-sm font-bold text-slate-100">Your editor is waiting for a public link.</p><p className="mx-auto mt-2 max-w-md text-sm leading-6">Paste a public Instagram Reel or YouTube link above. DropReel will validate the source and prepare editable publishing suggestions.</p></div>; }
 function Field({ label, className, children }: { label: string; className?: string; children: React.ReactNode }) { return <div className={className}><Label className="text-xs font-bold text-[#53665c]">{label}</Label><div className="mt-1.5">{children}</div></div>; }
 function SelectField({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[] }) { return <Field label={label}><Select value={value} onValueChange={onChange}><SelectTrigger className="h-10 rounded-xl"><SelectValue /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent></Select></Field>; }

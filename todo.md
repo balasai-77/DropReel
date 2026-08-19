@@ -38,3 +38,9 @@
 - [x] Keep rights and attribution guidance in dedicated interface notices rather than generated publishing copy.
 - [x] Add regression coverage for useful fallback suggestions and verify the corrected editor output.
 - [x] Add an API-boundary regression test proving legacy disclaimer-heavy suggestions are sanitized before reaching the editor.
+- [x] Replace manual provider-profile entry with a secure Upload-Post authorized connection handoff that never asks for Instagram credentials.
+- [x] Add explicit provider connection readiness checks and publish-preflight diagnostics for eligible Instagram accounts and media URLs.
+- [x] Surface actionable publishing failure messages and add regression coverage for connection and provider-preflight states.
+- [x] Verify the provider profile exposes a usable connected Instagram account and return that readiness state to the workspace.
+- [x] Verify the proposed direct media URL is publicly reachable and reports a video-like content type before provider submission.
+- [x] Add API-boundary tests for not-connected sync results and provider publishing failure diagnostics.

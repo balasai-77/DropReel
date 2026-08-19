@@ -22,11 +22,12 @@ import {
   saveAiProfile,
   updateMediaAssetStatus,
   updatePublishingJobStatus,
+  upsertConnectedAccount,
 } from "./db";
 import { importLinkSchema, validatePublicMediaLink } from "./importValidator";
 import { preparePublishingJob } from "./publishingWorkflow";
 import { recordProviderPublishingJob } from "./publishingJobPersistence";
-import { mapProviderStatus, uploadPostService } from "./uploadPost";
+import { mapProviderStatus, providerProfileUsername, uploadPostService } from "./uploadPost";
 
 const profileInput = z.object({
   name: z.string().trim().min(2).max(120),
@@ -147,12 +148,30 @@ export const appRouter = router({
       };
     }),
     createProfile: protectedProcedure.input(profileInput).mutation(({ ctx, input }) => saveAiProfile(ctx.user.id, { ...input, isDefault: false })),
-    connectUploadPostAccount: protectedProcedure.input(z.object({ providerUserId: z.string().trim().min(2).max(255), displayName: z.string().trim().min(2).max(255), instagramHandle: z.string().trim().max(255).optional() })).mutation(({ ctx, input }) =>
-      addConnectedAccount(ctx.user.id, { ...input, provider: "upload-post", connectionStatus: "connected" }),
-    ),
+    startInstagramConnection: protectedProcedure.mutation(async ({ ctx }) => {
+      const host = ctx.req.get?.("host") ?? ctx.req.headers.host;
+      const redirectUrl = host ? `${ctx.req.protocol ?? "https"}://${host}/?provider_connected=instagram` : undefined;
+      return uploadPostService.createInstagramConnectUrl({ username: providerProfileUsername(ctx.user.id), redirectUrl });
+    }),
+    providerReadiness: protectedProcedure.query(({ ctx }) => uploadPostService.getInstagramReadiness(providerProfileUsername(ctx.user.id))),
+    syncInstagramConnection: protectedProcedure.mutation(async ({ ctx }) => {
+      const providerUserId = providerProfileUsername(ctx.user.id);
+      const readiness = await uploadPostService.getInstagramReadiness(providerUserId);
+      if (!readiness.ready || !readiness.account) return { connected: false as const, account: null, reason: readiness.reason };
+      const account = readiness.account;
+      const saved = await upsertConnectedAccount(ctx.user.id, {
+        provider: "upload-post",
+        providerUserId,
+        displayName: account.displayName,
+        instagramHandle: account.username,
+        connectionStatus: "connected",
+      });
+      return { connected: true as const, account: saved, reason: null };
+    }),
     publish: protectedProcedure.input(z.object({
       mediaAssetId: z.number().int().positive(),
       socialAccountId: z.number().int().positive(),
+      videoUrl: z.string().url(),
       caption: z.string().trim().min(1).max(2200),
       rightsConfirmed: z.literal(true),
       scheduledFor: z.coerce.date().optional(),
@@ -169,7 +188,7 @@ export const appRouter = router({
 
       const providerResult = await uploadPostService.submitReel({
         providerUserId: account.providerUserId,
-        videoUrl: asset.sourceUrl,
+        videoUrl: input.videoUrl,
         caption: input.caption,
         scheduledFor: input.scheduledFor,
         timezone: input.timezone,

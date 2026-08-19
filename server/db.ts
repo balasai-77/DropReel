@@ -179,6 +179,21 @@ export async function addConnectedAccount(userId: number, input: Omit<InsertConn
   return (await db.select().from(connectedSocialAccounts).where(and(eq(connectedSocialAccounts.userId, userId), eq(connectedSocialAccounts.providerUserId, input.providerUserId))).limit(1))[0]!;
 }
 
+export async function upsertConnectedAccount(userId: number, input: Omit<InsertConnectedSocialAccount, "id" | "userId" | "createdAt" | "updatedAt">) {
+  const db = ensureDb(await getDb());
+  const existing = (await db.select().from(connectedSocialAccounts).where(and(eq(connectedSocialAccounts.userId, userId), eq(connectedSocialAccounts.providerUserId, input.providerUserId))).limit(1))[0];
+  if (existing) {
+    await db.update(connectedSocialAccounts).set({
+      provider: input.provider,
+      instagramHandle: input.instagramHandle ?? null,
+      displayName: input.displayName,
+      connectionStatus: input.connectionStatus,
+    }).where(eq(connectedSocialAccounts.id, existing.id));
+    return (await db.select().from(connectedSocialAccounts).where(eq(connectedSocialAccounts.id, existing.id)).limit(1))[0]!;
+  }
+  return addConnectedAccount(userId, input);
+}
+
 export async function getConnectedAccountForUser(id: number, userId: number) {
   const db = ensureDb(await getDb());
   return (await db.select().from(connectedSocialAccounts).where(and(eq(connectedSocialAccounts.id, id), eq(connectedSocialAccounts.userId, userId))).limit(1))[0];

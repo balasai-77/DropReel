@@ -18,12 +18,20 @@ const dbMocks = vi.hoisted(() => ({
   saveAiProfile: vi.fn(),
   updateMediaAssetStatus: vi.fn(),
   updatePublishingJobStatus: vi.fn(),
+  upsertConnectedAccount: vi.fn(),
+}));
+const uploadMocks = vi.hoisted(() => ({
+  getInstagramReadiness: vi.fn(),
+  isConfigured: vi.fn(() => true),
+  submitReel: vi.fn(),
+  getRequestStatus: vi.fn(),
 }));
 
 vi.mock("./db", () => dbMocks);
 vi.mock("./uploadPost", () => ({
   mapProviderStatus: vi.fn(),
-  uploadPostService: { isConfigured: () => true, submitReel: vi.fn(), getRequestStatus: vi.fn() },
+  providerProfileUsername: (userId: number) => `dropreel_${userId}`,
+  uploadPostService: uploadMocks,
 }));
 
 import { appRouter } from "./routers";
@@ -86,5 +94,41 @@ describe("workspace.latestSuggestion", () => {
     expect(result?.hook).not.toMatch(/suggestion only/i);
     expect(result?.hashtags.length).toBeGreaterThan(0);
     expect(result?.cta).toBe("Save this for your next content session.");
+  });
+});
+
+describe("workspace.providerReadiness", () => {
+  it("returns a clear not-connected state through the same API boundary used by the client", async () => {
+    uploadMocks.getInstagramReadiness.mockResolvedValue({
+      ready: false,
+      account: null,
+      reason: "Instagram is not connected yet. Complete the secure Upload-Post connection flow.",
+    });
+
+    const caller = appRouter.createCaller(createContext());
+    const readiness = await caller.workspace.providerReadiness();
+    const sync = await caller.workspace.syncInstagramConnection();
+
+    expect(readiness.ready).toBe(false);
+    expect(readiness.reason).toContain("not connected");
+    expect(sync).toMatchObject({ connected: false, account: null, reason: expect.stringContaining("not connected") });
+  });
+
+  it("returns an actionable provider preflight failure through the publish API boundary", async () => {
+    dbMocks.getMediaAssetForUser.mockResolvedValue({ id: 9, sourceUrl: "https://www.instagram.com/reel/abc123/" });
+    dbMocks.getConnectedAccountForUser.mockResolvedValue({ id: 4, providerUserId: "dropreel_1", connectionStatus: "connected" });
+    uploadMocks.isConfigured.mockReturnValue(true);
+    uploadMocks.submitReel.mockRejectedValue(new Error("Publishing requires a publicly reachable direct video URL ending in .mp4, .mov, or .webm."));
+
+    const caller = appRouter.createCaller(createContext());
+
+    await expect(caller.workspace.publish({
+      mediaAssetId: 9,
+      socialAccountId: 4,
+      videoUrl: "https://example.com/reel.mp4",
+      caption: "A usable caption",
+      rightsConfirmed: true,
+      timezone: "UTC",
+    })).rejects.toThrow("direct video URL");
   });
 });

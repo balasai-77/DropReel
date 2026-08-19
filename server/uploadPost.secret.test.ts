@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-const providerEndpoint = "https://upload-post.com/api/status";
+const providerEndpoint = "https://api.upload-post.com/api/uploadposts/users";
 
 describe("Upload-Post provider credential", () => {
   it("is present only at runtime and is not rejected by the provider health request", async () => {
@@ -11,8 +11,7 @@ describe("Upload-Post provider credential", () => {
 
     const response = await fetch(providerEndpoint, {
       headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "x-api-key": apiKey ?? "",
+        Authorization: `Apikey ${apiKey}`,
       },
     });
 
